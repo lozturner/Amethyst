@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>App Replay map</title>
+<meta name="claude:search" content="A process map of a web app drawn by a robot that clicked through it like a user. Each screen is a screenshot card arranged in columns by clicks from the start, joined by arrows for links and clicks. Dead links, error pages and script errors are flagged in red; clicking a card shows the full screenshot and what it lets you do. Also called a site map, user-flow diagram or screen-flow audit.">
+<style>
+  :root{--ink:#16181d;--mute:#6b7280;--line:#e5e7eb;--ok:#15803d;--bad:#b91c1c;--link:#2563eb;--click:#c2410c;--bg:#f7f7f5}
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.45 system-ui,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg)}
+  header{padding:16px 22px;background:#fff;border-bottom:1px solid var(--line)}
+  header .for{font-size:16px;font-weight:600;margin:0 0 4px}
+  header .meta{color:var(--mute);font-size:13px}
+  .stats{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap}
+  .stat{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 12px}
+  .stat b{font-size:18px;margin-right:4px}
+  .stat.bad b{color:var(--bad)}
+  .legend{display:flex;gap:14px;margin-top:10px;font-size:12px;color:var(--mute)}
+  .legend i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:4px}
+  .wrap{display:flex;height:calc(100vh - 150px);min-height:500px}
+  #board{flex:1;overflow:auto;position:relative}
+  #canvas{position:relative;padding:30px}
+  svg#wires{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
+  .col{position:absolute;top:30px}
+  .col h3{margin:0 0 8px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+  .card{position:absolute;width:220px;background:#fff;border:1px solid var(--line);border-radius:10px;cursor:pointer;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+  .card:hover,.card.sel{border-color:var(--ink);box-shadow:0 4px 14px rgba(0,0,0,.12)}
+  .card img{display:block;width:100%;height:137px;object-fit:cover;object-position:top;border-bottom:1px solid var(--line)}
+  .card .t{padding:6px 9px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card .u{padding:0 9px 7px;color:var(--mute);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card .badge{position:absolute;top:6px;right:6px;background:var(--bad);color:#fff;border-radius:10px;padding:1px 7px;font-size:11px}
+  .card .id{position:absolute;top:6px;left:6px;background:rgba(0,0,0,.65);color:#fff;border-radius:6px;padding:1px 6px;font-size:11px}
+  aside{width:420px;background:#fff;border-left:1px solid var(--line);overflow:auto;padding:16px}
+  aside img{width:100%;border:1px solid var(--line);border-radius:6px}
+  aside h2{font-size:16px;margin:0 0 2px}
+  aside h4{margin:14px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+  aside ul{margin:0;padding-left:18px}
+  aside li{margin:2px 0}
+  .k-link{color:var(--link)} .k-click{color:var(--click)} .k-broken{color:var(--bad)} .k-external{color:var(--mute)}
+  .err{color:var(--bad);font-size:12px;word-break:break-all}
+  a.go{color:inherit}
+  .empty{color:var(--mute)}
+</style>
+</head>
+<body>
+<header>
+  <p class="for">This is a map of an app, made by a robot that used it like a person: every screen it reached, and the click that got it there.</p>
+  <div class="meta" id="meta"></div>
+  <div class="stats" id="stats"></div>
+  <div class="legend"><span><i style="background:var(--link)"></i>link</span><span><i style="background:var(--click)"></i>click (same page changes)</span><span><i style="background:var(--bad)"></i>broken</span><span>Columns = how many clicks from the start. Click a card for the full screenshot and everything on it.</span></div>
+</header>
+<div class="wrap">
+  <div id="board"><div id="canvas"><svg id="wires"></svg></div></div>
+  <aside id="side"><p class="empty">Pick a screen.</p></aside>
+</div>
+<script>
+const MAP = /*MAP*/null;
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const S = Object.fromEntries(MAP.states.map((s) => [s.id, s]));
+const moves = MAP.edges.filter((e) => e.to);
+const broken = MAP.edges.filter((e) => e.kind === 'broken');
+const problems = MAP.states.reduce((n, s) => n + s.errors.length, 0);
+const blockedN = MAP.states.reduce((n, s) => n + (s.blocked || []).length, 0);
+const badPages = MAP.states.filter((s) => s.status >= 400);
+
+document.getElementById('meta').textContent = 'Start: ' + MAP.start + ' · replayed ' + new Date(MAP.made).toLocaleString('en-GB');
+document.getElementById('stats').innerHTML =
+  `<div class="stat"><b>${MAP.states.length}</b>screens</div>` +
+  `<div class="stat"><b>${moves.length}</b>working moves</div>` +
+  `<div class="stat ${broken.length ? 'bad' : ''}"><b>${broken.length}</b>broken clicks</div>` +
+  `<div class="stat ${problems ? 'bad' : ''}"><b>${problems}</b>page problems</div>` +
+  `<div class="stat ${badPages.length ? 'bad' : ''}"><b>${badPages.length}</b>screens that answered with an error code</div>` +
+  `<div class="stat"><b>${blockedN}</b>outside files the test machine could not fetch (not the app's fault)</div>` +
+  `<div class="stat"><b>${MAP.edges.filter((e) => e.kind === 'external').length}</b>links out (not followed)</div>`;
+
+// Lay out: one column per depth.
+const CW = 220, CH = 190, GX = 110, GY = 26, PAD = 30;
+const cols = {};
+MAP.states.forEach((s) => (cols[s.depth] = cols[s.depth] || []).push(s));
+const canvas = document.getElementById('canvas');
+const pos = {};
+let maxY = 0;
+Object.keys(cols).forEach((d) => {
+  const x = PAD + d * (CW + GX);
+  const h = document.createElement('div');
+  h.className = 'col'; h.style.left = x + 'px'; h.style.top = '6px';
+  h.innerHTML = `<h3>${d == 0 ? 'Start' : d + ' click' + (d > 1 ? 's' : '') + ' in'}</h3>`;
+  canvas.appendChild(h);
+  cols[d].forEach((s, i) => {
+    const y = PAD + i * (CH + GY);
+    pos[s.id] = { x, y };
+    maxY = Math.max(maxY, y + CH);
+    const c = document.createElement('div');
+    c.className = 'card'; c.id = 'c-' + s.id;
+    if (s.status >= 400) c.style.borderColor = 'var(--bad)';
+    c.style.left = x + 'px'; c.style.top = y + 'px';
+    c.innerHTML = `<img src="${esc(s.shot)}" alt=""><span class="id">${s.id}</span>` +
+      (s.errors.length ? `<span class="badge">${s.errors.length} ⚠</span>` : '') +
+      `<div class="t">${esc(s.title || '(untitled)')}</div><div class="u">${esc(s.via ? '← ' + s.via.label : s.url)}</div>`;
+    c.onclick = () => show(s.id);
+    canvas.appendChild(c);
+  });
+});
+const W = PAD * 2 + Object.keys(cols).length * (CW + GX);
+canvas.style.width = W + 'px'; canvas.style.height = (maxY + PAD) + 'px';
+
+// Wires.
+const svg = document.getElementById('wires');
+svg.setAttribute('width', W); svg.setAttribute('height', maxY + PAD);
+svg.innerHTML = '<defs>' + ['link', 'click'].map((k) =>
+  `<marker id="m-${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--${k})"/></marker>`).join('') + '</defs>';
+moves.forEach((e) => {
+  const a = pos[e.from], b = pos[e.to];
+  if (!a || !b) return;
+  const fwd = b.x > a.x;
+  const x1 = fwd ? a.x + CW : a.x, y1 = a.y + CH / 2;
+  const x2 = fwd ? b.x : b.x + CW, y2 = b.y + CH / 2;
+  const bend = fwd ? Math.max(40, (x2 - x1) / 2) : -80;
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p.setAttribute('d', `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`);
+  p.setAttribute('fill', 'none');
+  p.setAttribute('stroke', `var(--${e.kind})`);
+  p.setAttribute('stroke-width', '1.6');
+  p.setAttribute('opacity', fwd ? '.7' : '.25');
+  p.setAttribute('marker-end', `url(#m-${e.kind})`);
+  svg.appendChild(p);
+});
+
+function show(id) {
+  const s = S[id];
+  document.querySelectorAll('.card.sel').forEach((c) => c.classList.remove('sel'));
+  document.getElementById('c-' + id).classList.add('sel');
+  const out = MAP.edges.filter((e) => e.from === id);
+  const inn = moves.filter((e) => e.to === id);
+  const line = (e) => e.to
+    ? `<li class="k-${e.kind}">${esc(e.label)} → <a class="go" href="#" onclick="show('${e.to}');return false">${e.to} ${esc(S[e.to].title)}</a></li>`
+    : e.kind === 'broken' ? `<li class="k-broken">${esc(e.label)} ✗ <span class="err">${esc(e.error)}</span></li>`
+    : `<li class="k-external">${esc(e.label)} ↗ ${esc(e.href)}</li>`;
+  document.getElementById('side').innerHTML =
+    `<h2>${s.id} · ${esc(s.title || '(untitled)')}</h2><div class="u"><a href="${esc(s.url)}" target="_blank">${esc(s.url)}</a>${s.status ? ' · HTTP ' + s.status : ''}</div>` +
+    `<h4>Screen</h4><img src="${esc(s.shot)}" alt="">` +
+    `<h4>How you get here</h4>` + (inn.length ? '<ul>' + inn.map((e) => `<li>from <a class="go" href="#" onclick="show('${e.from}');return false">${e.from}</a> by “${esc(e.label)}”</li>`).join('') + '</ul>' : '<p class="empty">It is the start.</p>') +
+    `<h4>What it lets you do (${out.length})</h4>` + (out.length ? '<ul>' + out.map(line).join('') + '</ul>' : '<p class="empty">Not explored (depth limit) or nothing to click.</p>') +
+    `<h4>Problems (${s.errors.length})</h4>` + (s.errors.length ? '<ul>' + s.errors.map((x) => `<li class="err">${esc(x)}</li>`).join('') + '</ul>' : '<p class="empty">None seen.</p>') +
+    ((s.blocked || []).length ? `<h4>Not fetched by the test machine (${s.blocked.length})</h4><p class="empty">Outside files (fonts, libraries) this test's network blocks. Check on a normal connection.</p>` : '');
+}
+show(MAP.states[0].id);
+</script>
+</body>
+</html>
